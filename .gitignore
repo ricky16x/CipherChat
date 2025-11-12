@@ -1,0 +1,10 @@
+# Ignore build artifacts
+build/
+.cache/
+logs/
+.vscode/
+
+# Optional: common OS / editor junk
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,232 @@
+# CipherChat - Secure Network Chat Platform
+*A Lightweight, Real-Time Cryptographically-Protected Chat System (C++17)*
+
+CipherChat is a lightweight, real-time encrypted chat server and client designed as a course project. It sits between simple plaintext educational chat systems and fully end-to-end encrypted messengers such as Signal, Matrix, or MLS. CipherChat demonstrates correct use of modern cryptographic primitives (X25519, HKDF-SHA256, AES-256-GCM with AAD) while maintaining a clear and approachable networking architecture. 
+
+CipherChat supports multiple chat rooms, symmetric per-room encryption, secure X25519-based handshakes, and a compact custom binary framing protocol. **This system is not end-to-end encrypted**—the server is a trusted relay and can decrypt all room messages.
+
+---
+
+## Problem Statement
+
+Educational chat applications usually fall into one of two extremes:
+
+1. Completely unencrypted examples that ignore modern security.
+2. Highly complex E2EE frameworks that hide core protocol design behind large libraries.
+
+CipherChat bridges this gap by providing a clean, understandable, real-world-inspired chat system that:
+
+- Encrypts all traffic between clients and the server.
+- Uses per-room symmetric encryption (AES-256-GCM).
+- Lets the server read and log all messages (not E2EE).
+- Teaches correct handling of framing, key exchange, and AEAD.
+
+---
+
+## System Overview
+Client A ⇄ (Encrypted Frames) ⇄ Server (Trusted Relay) ⇄ (Encrypted Frames) ⇄ Client B
+
+**Server capabilities:**
+- Accept thread for incoming client connections  
+- One worker thread per client  
+- Room creation, membership tracking, and key distribution  
+- Message decryption (for logging) and ciphertext relaying  
+- Up to 100 encrypted messages stored per room for history replay  
+
+**Client capabilities:**
+- User input thread  
+- Background reader thread  
+- Secure handshake with server  
+- Receives encrypted room keys and messages  
+
+---
+
+## Encryption Architecture
+
+CipherChat implements two encryption layers:
+
+### 1. Transport Encryption (Control Channel)
+
+Immediately after TCP connection:
+
+1. Server sends its X25519 public key.
+2. Client generates an ephemeral X25519 keypair.
+3. Both compute:
+shared_secret = X25519(client_priv, server_pub)
+4. Derive AES-256-GCM control key:
+control_key = HKDF-SHA256(shared_secret)
+
+All control messages:
+- Are encrypted using AES-256-GCM  
+- Use AAD containing the client_id  
+- Provide tamper protection and replay resistance  
+
+### 2. Per-Room Encryption (Chat Messages)
+
+For each room:
+
+- Server generates a fresh 256-bit symmetric room key.
+- Room key is encrypted using the client’s control_key.
+- Clients store and use this room key to encrypt all text messages.
+- AES-256-GCM AAD = `room_id || sender_id`  
+
+This binds every message to a specific sender in a specific room.
+
+Server knows the room key → can decrypt → **not E2EE**.
+
+---
+
+## Network Protocol & Binary Framing
+
+Every frame uses a minimal 5-byte header:
+
++--------------------+----------------------+
+| Message Kind (1 B) | Payload Length (4 B) |
++--------------------+----------------------+
+
+- Payload Length is **big-endian**  
+- Header followed by encrypted payload  
+
+**Message kinds include:**
+- Handshake  
+- Control  
+- ChatCipher  
+- 253 reserved for future extensions  
+
+---
+
+## Handshake Protocol
+Client Server
+| |
+|---- server_hello(pub=S) --------------> |
+| |
+|<--- client_hello(pub=C, name=...) ----- |
+| |
+| derive shared_secret + control_key |
+| |
+|---- handshake_ack(id=N) --------------> | (encrypted from now on)
+
+
+Then:
+- Server assigns client_id  
+- Server puts client into default room (lobby)  
+- Server sends encrypted lobby room_key  
+
+---
+
+## Room System
+
+- Rooms are created dynamically when users `/join <name>`
+- Each room has its own 256-bit AES key
+- Each room keeps its key for its lifetime (a room emptied of members is destroyed; rejoining creates a fresh key)
+- Server maintains 100-message encrypted history per room
+- Ciphertexts are relayed unchanged to all room members
+
+---
+
+## Client Commands
+
+/rooms List all rooms with IDs
+/join <name> Create or join a named room
+/join <id> Join a room by numeric ID
+/leave Leave current room
+/rename <alias> Change nickname
+/quit Disconnect
+
+
+Non-command text is sent as an encrypted chat message.
+
+---
+
+## Security Model
+
+CipherChat provides strong encryption **over the network**, but **not against the server**.
+
+### Protected Against
+- Network eavesdropping  
+- Message tampering (AES-256-GCM authentication)  
+- Replay attacks (nonces + AAD)  
+- Cross-room or cross-user spoofing  
+
+### Not Protected Against
+- Server reading all messages (server holds all room keys)
+- Lack of forward secrecy (static server key)
+- Nickname impersonation (no authentication)
+- No deniability  
+
+**Summary:**  
+Trust the server completely. Never trust the network.
+
+---
+
+## Key System Summary
+
+| Key Type               | Generated By | Lifetime              | Purpose                                          |
+|------------------------|--------------|------------------------|--------------------------------------------------|
+| Server X25519 keypair  | Server       | Static per process    | Handshake & control-key derivation               |
+| Client X25519 keypair  | Client       | Ephemeral per connect | Handshake & control-key derivation               |
+| Room symmetric key     | Server       | Per room              | AES-256-GCM encryption of chat messages          |
+
+Control key is unique per client connection; room keys are unique per room.
+
+---
+
+## Internal Architecture
+
+### Server Threading Model
+
+accept_thread()
+├─ Accept TCP connections
+└─ Spawn worker_thread(client)
+
+worker_thread()
+├─ perform_handshake()
+├─ assign client_id
+├─ join lobby
+└─ loop:
+├─ if Control → process command
+└─ if ChatCipher → decrypt for log, relay ciphertext
+
+### Client Threading Model
+
+1. Connect to server  
+2. Receive server public key  
+3. Generate ephemeral X25519 keypair  
+4. Derive control_key  
+5. Start reader thread  
+6. Main thread handles user input  
+
+---
+
+## Build Instructions
+
+### Requirements
+- Ubuntu/Debian  
+- g++ or clang++  
+- CMake  
+- OpenSSL (`libssl-dev`)  
+
+### Install Dependencies 
+```bash
+sudo apt install build-essential cmake libssl-dev
+```
+
+### Build
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+### Run Server
+```bash
+./build/server <port> [bind-address]
+```
+
+### Run Clients
+```bash
+./build/server 7777
+./build/client 127.0.0.1 7777 alice
+./build/client 127.0.0.1 7777 bob
+```
+
+Usernames and room names are 1-32 characters of `A-Z a-z 0-9 _ - .`.

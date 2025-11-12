@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>CipherChat – Encrypted Chat Reference Implementation</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        :root { --bg: #ffffff; --text: #1f2937; --accent: #2563eb; --light: #f9fafb; --border: rgba(0,0,0,0.08); }
+        body { font-family: "Segoe UI", system-ui, sans-serif; margin: 3rem auto; max-width: 960px; line-height: 1.7; color: var(--text); background: var(--bg); padding: 0 1rem; }
+        header { text-align: center; margin-bottom: 3rem; }
+        h1 { font-size: 2.8rem; letter-spacing: 0.08em; text-transform: uppercase; margin: 0; color: #111; }
+        h1 + p { font-size: 1.3rem; color: #555; margin-top: 0.8rem; }
+        h2 { font-size: 1.8rem; margin-top: 2.5rem; color: #111; border-bottom: 2px solid #e5e7eb; padding-bottom: 0.5rem; }
+        section { margin-bottom: 3rem; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; margin: 2rem 0; }
+        .card { background: var(--light); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+        .card h3 { margin-top: 0; color: var(--accent); }
+        code { background: #f1f5f9; padding: 0.2em 0.5em; border-radius: 6px; font-family: "JetBrains Mono", Consolas, monospace; }
+        pre { background: #0d1117; color: #f0f6fc; padding: 1.2rem; border-radius: 10px; overflow-x: auto; font-size: 0.95rem; }
+        pre code { background: none; padding: 0; }
+        table { width: 100%; border-collapse: collapse; margin: 1.5rem 0; background: white; }
+        th, td { padding: 0.9rem 1rem; text-align: left; border-bottom: 1px solid #e2e8f0; }
+        th { background: #f8fafc; font-weight: 600; }
+        ul { padding-left: 1.3rem; }
+        ul li { margin: 0.6rem 0; }
+        footer { text-align: center; margin-top: 4rem; padding-top: 2rem; border-top: 1px solid #e2e8f0; color: #64748b; font-size: 0.95rem; }
+        a { color: var(--accent); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .tag { display: inline-block; background: #dbeafe; color: #1e40af; padding: 0.3em 0.8em; border-radius: 20px; font-size: 0.85rem; font-weight: 600; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>CipherChat</h1>
+    <p>A clean, educational encrypted chat system in modern C++<br>Transport-encrypted · Trusted server</p>
+</header>
+
+<section>
+    <h2>Purpose & Motivation</h2>
+    <p>CipherChat was created as a project for our Networks course: most encrypted chat examples are either completely insecure or hidden behind massive E2EE frameworks. </p>
+    <div class="grid">
+        <div class="card">
+            <h3>Real Cryptography</h3>
+            <p>X25519 handshake, HKDF-SHA256 key derivation, AES-256-GCM with proper AAD, all implemented manually using only OpenSSL.</p>
+        </div>
+        <div class="card">
+            <h3>Production-Grade Networking</h3>
+            <p>Raw POSIX TCP sockets, correct binary framing, per-client threads, graceful shutdown, send_all/recv_all loops, textbook secure protocol design.</p>
+        </div>
+        <div class="card">
+            <h3>Educational & Auditable</h3>
+            <p>Under 2500 lines total. No external dependencies beyond OpenSSL. Every encryption decision is visible and explained.</p>
+        </div>
+    </div>
+</section>
+
+<section>
+    <h2>Security Model (Honest & Clear)</h2>
+    <p><strong>Not end-to-end encrypted.</strong> The server generates and knows every room key. It CAN decrypt and log all messages. The goal is strong transport encryption with full visibility for learning.</p>
+    <ul>
+        <li>All traffic after handshake is authenticated AES-256-GCM ciphertext</li>
+        <li>Proper AAD ("CTRL"+client_id and "CHAT"+room_id+sender_id) prevents replay, reordering, or cross-room attacks</li>
+        <li>Network attackers see only random data -- Wireshark/tcpdump shows nothing readable</li>
+        <li>Server operator sees everything -- perfect for teaching and debugging</li>
+    </ul>
+</section>
+
+<section>
+    <h2>Technical Design</h2>
+    <table>
+        <tr><th>Component</th><th>Implementation</th><th>Details</th></tr>
+        <tr><td>Handshake</td><td>X25519 (client ephemeral, server static)</td><td>Derives unique 256-bit control key per connection</td></tr>
+        <tr><td>Control Channel</td><td>AES-256-GCM</td><td>AAD = "CTRL" + client_id(16-bit); carries room keys, join/leave, nicknames</td></tr>
+        <tr><td>Chat Messages</td><td>AES-256-GCM</td><td>AAD = "CHAT" + room_id + sender_id; server relays identical ciphertext</td></tr>
+        <tr><td>Framing</td><td>5-byte header</td><td>1 byte kind + 4 byte big-endian length; 256 possible message types (253 reserved)</td></tr>
+        <tr><td>History</td><td>Last 100 ciphertexts per room</td><td>Replayed to late joiners; stored encrypted</td></tr>
+    </table>
+</section>
+
+<section>
+    <h2>Build & Run</h2>
+    <pre><code>git clone https://github.com/ricky16x/CipherChat.git
+cd CipherChat
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+
+./build/server 1234
+
+# Connect clients
+./build/client 127.0.0.1 1234 alice
+./build/client 127.0.0.1 1234 bob</code></pre>
+</section>
+
+<section>
+    <h2>Client Commands</h2>
+    <ul>
+        <li><code>/rooms</code> → list all rooms with IDs</li>
+        <li><code>/join lobby</code> → join or create named room</li>
+        <li><code>/join 7</code> → join room by numeric ID</li>
+        <li><code>/leave</code> → leave current room</li>
+        <li><code>/rename charlie</code> → change display name</li>
+        <li><code>/quit</code> → exit cleanly</li>
+    </ul>
+</section>
+
+<section>
+    <h2>Quick Demo Flow</h2>
+    <ol>
+        <li>Start server</li>
+        <li>Connect two or more clients </li>
+        <li>Send messages → see Wireshark for payloads</li>
+        <li>Create new room → fresh key generated and distributed securely</li>
+        <li>Run <code>tcpdump -X port 1234</code> → zero plaintext visible</li>
+        <li>Shut down → all threads join, room logs auto-deleted</li>
+    </ol>
+</section>
+
+
+<footer>
+    <p>CipherChat — <a href="../README.md">Full Design Document & Source</a></p>
+ 
+</footer>
+
+</body>
+</html>
